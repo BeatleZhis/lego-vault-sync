@@ -221,14 +221,17 @@ func checkAll(ctx context.Context, cfg config.Config, legoClient *lego.Client, u
 		return
 	}
 
-	for _, domain := range cfg.Certs.Domains {
+	// Домены уже сгруппированы: wildcard и его apex-домен выпускаются
+	// одним сертификатом (см. Config.CertGroups).
+	for _, group := range cfg.CertGroups() {
 		if ctx.Err() != nil {
 			return
 		}
 
-		secretPath := cfg.Vault.SecretPath(domain)
+		secretPath := cfg.Vault.SecretPath(group.Path)
 		fields := log.Fields{
-			"domain":      domain,
+			"domain":      group.Path,
+			"domains":     group.Domains,
 			"mount_path":  cfg.Vault.MountPath,
 			"secret_path": secretPath,
 		}
@@ -240,16 +243,16 @@ func checkAll(ctx context.Context, cfg config.Config, legoClient *lego.Client, u
 			continue
 		}
 
-		certs, err := lego.GetCert(legoClient, []string{domain})
+		certs, err := lego.GetCert(legoClient, group.Domains)
 		if err != nil {
 			log.WithError(err).WithFields(fields).Error("не удалось выпустить сертификат")
-			updateErrors.WithLabelValues(domain).Inc()
+			updateErrors.WithLabelValues(group.Path).Inc()
 			continue
 		}
 
 		if err := vault.WriteCert(vaultClient, secretPath, cfg.Vault.MountPath, certs); err != nil {
 			log.WithError(err).WithFields(fields).Error("не удалось сохранить сертификат в Vault")
-			updateErrors.WithLabelValues(domain).Inc()
+			updateErrors.WithLabelValues(group.Path).Inc()
 			continue
 		}
 

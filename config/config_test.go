@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -131,6 +132,106 @@ func TestAccountSecretPathNormalization(t *testing.T) {
 		if got != want {
 			t.Errorf("accountPath %q: AccountSecretPath() = %q, ожидался %q", accountPath, got, want)
 		}
+	}
+}
+
+func TestCertGroups(t *testing.T) {
+	cases := []struct {
+		name    string
+		domains []string
+		want    []CertGroup
+	}{
+		{
+			name:    "wildcard и apex объединяются под именем wildcard",
+			domains: []string{"example.com", "*.example.com"},
+			want: []CertGroup{
+				{Path: "*.example.com", Domains: []string{"*.example.com", "example.com"}},
+			},
+		},
+		{
+			name:    "порядок в конфиге не важен",
+			domains: []string{"*.example.com", "example.com"},
+			want: []CertGroup{
+				{Path: "*.example.com", Domains: []string{"*.example.com", "example.com"}},
+			},
+		},
+		{
+			name:    "wildcard без apex — отдельный сертификат",
+			domains: []string{"*.example.com"},
+			want: []CertGroup{
+				{Path: "*.example.com", Domains: []string{"*.example.com"}},
+			},
+		},
+		{
+			name:    "apex без wildcard — отдельный сертификат",
+			domains: []string{"example.com"},
+			want: []CertGroup{
+				{Path: "example.com", Domains: []string{"example.com"}},
+			},
+		},
+		{
+			name:    "вложенный wildcard не цепляет чужой apex",
+			domains: []string{"example.com", "*.example.com", "*.sub.example.com", "sub.example.com"},
+			want: []CertGroup{
+				{Path: "*.example.com", Domains: []string{"*.example.com", "example.com"}},
+				{Path: "*.sub.example.com", Domains: []string{"*.sub.example.com", "sub.example.com"}},
+			},
+		},
+		{
+			name:    "независимые домены идут по отдельности",
+			domains: []string{"a.com", "b.com"},
+			want: []CertGroup{
+				{Path: "a.com", Domains: []string{"a.com"}},
+				{Path: "b.com", Domains: []string{"b.com"}},
+			},
+		},
+		{
+			name:    "wildcard с несколькими звёздочками не затирает обычный wildcard",
+			domains: []string{"*.*.example.com", "*.example.com", "example.com"},
+			want: []CertGroup{
+				{Path: "*.*.example.com", Domains: []string{"*.*.example.com"}},
+				{Path: "*.example.com", Domains: []string{"*.example.com", "example.com"}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{}
+			cfg.Certs.Domains = tc.domains
+
+			got := cfg.CertGroups()
+
+			// Каждый домен из конфига должен попасть ровно в одну группу:
+			// пропавший домен — это сертификат, который никогда не выпустится.
+			var gotDomains []string
+			for _, g := range got {
+				gotDomains = append(gotDomains, g.Domains...)
+			}
+			slices.Sort(gotDomains)
+			wantDomains := slices.Clone(tc.domains)
+			slices.Sort(wantDomains)
+			if !slices.Equal(gotDomains, wantDomains) {
+				t.Fatalf("домены в группах %v не совпадают с certs.domains %v", gotDomains, wantDomains)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("CertGroups() вернул %d групп, ожидалось %d: %+v", len(got), len(tc.want), got)
+			}
+			for i := range tc.want {
+				if got[i].Path != tc.want[i].Path {
+					t.Errorf("группа %d: Path = %q, ожидался %q", i, got[i].Path, tc.want[i].Path)
+				}
+				if len(got[i].Domains) != len(tc.want[i].Domains) {
+					t.Errorf("группа %d: Domains = %v, ожидалось %v", i, got[i].Domains, tc.want[i].Domains)
+					continue
+				}
+				for j := range tc.want[i].Domains {
+					if got[i].Domains[j] != tc.want[i].Domains[j] {
+						t.Errorf("группа %d: Domains[%d] = %q, ожидался %q", i, j, got[i].Domains[j], tc.want[i].Domains[j])
+					}
+				}
+			}
+		})
 	}
 }
 

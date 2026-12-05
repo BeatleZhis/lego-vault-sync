@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -177,6 +178,57 @@ func (c Config) validate() error {
 	}
 
 	return nil
+}
+
+// CertGroup — набор доменов, которые выпускаются как один сертификат
+// (один SAN-набор), и имя секрета в Vault, под которым он хранится.
+type CertGroup struct {
+	// Path — имя секрета в Vault (<certPath>/<Path>) и метка в логах
+	// и метриках.
+	Path string
+	// Domains — SAN-набор сертификата.
+	Domains []string
+}
+
+// CertGroups разбивает certs.domains на группы, каждая из которых
+// выпускается как один сертификат. Wildcard-домен и его базовый (apex)
+// домен из одного списка автоматически объединяются: "*.example.com" и
+// "example.com" попадают в один сертификат с двумя SAN, который
+// хранится под именем wildcard-домена. Прочие домены выпускаются
+// по отдельности, порядок конфигурации сохраняется.
+func (c Config) CertGroups() []CertGroup {
+	groups := make([]CertGroup, 0, len(c.Certs.Domains))
+	for _, domain := range c.Certs.Domains {
+		// Apex, для которого сконфигурирован wildcard, выпускается
+		// вместе с ним и отдельного секрета не получает.
+		if !strings.Contains(domain, "*") && slices.Contains(c.Certs.Domains, "*."+domain) {
+			continue
+		}
+
+		group := CertGroup{Path: domain, Domains: []string{domain}}
+		if base, ok := wildcardBase(domain); ok && slices.Contains(c.Certs.Domains, base) {
+			// Wildcard покрывает только поддомены, но не apex,
+			// поэтому apex добавляется отдельным SAN.
+			group.Domains = append(group.Domains, base)
+		}
+
+		groups = append(groups, group)
+	}
+
+	return groups
+}
+
+// wildcardBase для wildcard-домена вида "*.example.com" возвращает его
+// базовый домен "example.com". Wildcard покрывает только один уровень
+// поддоменов, поэтому домены с несколькими звёздочками wildcard-ом
+// не считаются: они не объединяются с другими доменами и не мешают
+// группировке обычных wildcard-ов.
+func wildcardBase(domain string) (string, bool) {
+	base, ok := strings.CutPrefix(domain, "*.")
+	if !ok || strings.Contains(base, "*") {
+		return "", false
+	}
+	return base, true
 }
 
 // IsStaging сообщает, работаем ли мы с тестовым окружением Let's Encrypt.

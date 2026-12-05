@@ -34,7 +34,10 @@ vault:
 certs:
   # email для Let's Encrypt
   email: example@example.com
-  # Список доменов (wildcard-домены указываются со звёздочкой)
+  # Список доменов (wildcard-домены указываются со звёздочкой).
+  # Wildcard и его apex-домен из одного списка автоматически
+  # выпускаются одним сертификатом с двумя SAN и хранятся в Vault
+  # под именем wildcard-домена (tls/data/*.example.com).
   domains:
     - "example.com"
     - "*.example.com"

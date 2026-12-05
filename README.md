@@ -30,7 +30,7 @@ cp config.example.yaml config.yaml
 | `vault.certPath` | `""` | Префикс пути секрета внутри `mountPath` |
 | `vault.requestTimeout` | `60` | Таймаут запроса к Vault, секунды |
 | `certs.email` | — | Email для Let's Encrypt |
-| `certs.domains` | — | Список доменов (wildcard — со звёздочкой) |
+| `certs.domains` | — | Список доменов (wildcard — со звёздочкой); wildcard и его apex-домен автоматически объединяются в один сертификат, секрет хранится под именем wildcard |
 | `legoDirectory` | `staging` | `staging` или `production` |
 | `vault.accountPath` | `<certPath>/acme-account` | Путь секрета с ключом и регистрацией ACME-аккаунта |
 | `checkCertIntervalMin` | `600` | Интервал проверки сертификатов, минуты |
@@ -70,19 +70,25 @@ vault secrets enable -path=tls kv-v2
 
 ### Структура хранения сертификатов
 
-Для каждого домена создаётся отдельный секрет по пути:
+Для каждой группы доменов создаётся отдельный секрет по пути:
 
 ```
-<mountPath>/data/<certPath>/<domain>
+<mountPath>/data/<certPath>/<домен>
 ```
 
-Например, при `mountPath: tls` и пустом `certPath`:
+Группы формируются автоматически: если в `certs.domains` есть wildcard-домен и его
+базовый (apex) домен, они выпускаются **одним сертификатом** с двумя SAN, который
+хранится под именем wildcard-домена. Например, при `mountPath: tls` и пустом `certPath`:
 
-`tls/data/example.com` — сертификат и ключ для example.com
+| `certs.domains` | Секрет | SAN сертификата |
+|---|---|---|
+| `example.com`, `*.example.com` | `tls/data/*.example.com` | `*.example.com`, `example.com` |
+| `*.example.com` | `tls/data/*.example.com` | `*.example.com` |
+| `example.com` | `tls/data/example.com` | `example.com` |
 
-`tls/data/*.example.com` — wildcard сертификат и ключ
+Секрет `tls/data/example.com` создаётся только если wildcard для этого домена не настроен.
 
-Если указать `certPath: certs`, секреты будут лежать в `tls/data/certs/<domain>`.
+Если указать `certPath: certs`, секреты будут лежать в `tls/data/certs/<домен>`.
 Слэши в `certPath` нормализуются: значения `""`, `/` и `certs/` обрабатываются корректно и не приводят к двойным слэшам в запросах к Vault.
 
 Каждый секрет содержит поля: `cert`, `key`, `ca`, `valid_to` (RFC3339), `subject`.
